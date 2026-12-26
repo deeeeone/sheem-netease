@@ -4,7 +4,7 @@
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fdeeeeone%2Fsheem-netease)
 [![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/deeeeone/sheem-netease)
 
-Plays full songs from [NetEase Cloud Music](https://music.163.com) inside [Sheem](https://music.sheem.co), a music app you can restyle. Give Sheem a song and this addon finds the same recording on NetEase, then hands back a link to play it, best quality first.
+Plays full songs from [NetEase Cloud Music](https://music.163.com) inside [Sheem](https://music.sheem.co). Give Sheem a song and this addon finds the same recording on NetEase, then hands back a link to play it, best quality first.
 
 No keys, no accounts, no server to babysit. The free plan of any host below is enough.
 
