@@ -26,6 +26,10 @@ Want a button for your own site? `https://music.sheem.co/addons?add=` followed b
 
 All three serve the same addon from `worker.js`.
 
+## Add it to the store
+
+The addon is ready for the [Sheem addon store](https://docs.sheem.co/store/): `sheem.json` lists the entry, what it does and the two servers it contacts, and `sheem-proof.txt` ties the repository to its maker's Sheem account. To send it in, sign in to Sheem and submit this repository at [addons.sheem.co/submit](https://addons.sheem.co/submit).
+
 ## Run it on your computer
 
 ```sh
@@ -53,8 +57,8 @@ Songs belong to NetEase and their rights holders. The addon only returns links t
 
 | File | What it is |
 | --- | --- |
-| `worker.js` | The addon. This is the part that is yours. |
-| `sheem-addon.js` | The [Sheem addon kit](https://github.com/sheemco/sheem): routing, matching and CORS in one file. MIT, no dependencies. |
+| `worker.js` | The addon in one self-contained file, with the [Sheem addon kit](https://github.com/sheemco/sheem)'s routing and matching inlined. This is the store entry. |
+| `sheem.json` | The store manifest: id, entry file, and the servers the addon contacts. |
 | `wrangler.toml` | Cloudflare Workers config. |
 | `api/addon.js` and `vercel.json` | The Vercel wrapper. |
 | `netlify/functions/addon.js` and `netlify.toml` | The Netlify wrapper. |

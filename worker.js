@@ -1,16 +1,187 @@
 /**
- * NetEase for Sheem — plays tracks from NetEase Cloud Music (through ncm.squid.wtf).
+ * NetEase for Sheem - plays tracks from NetEase Cloud Music through ncm.squid.wtf.
  * Given a song from Sheem (Deezer id, title, artist), it searches NetEase,
  * picks the same recording, and returns its playable links, best first.
+ *
+ * The routing and matching below are adapted from the Sheem addon kit
+ * (MIT License, Copyright (c) 2026 The Sheem authors), kept inline so this
+ * single file is the whole addon and can be read on its own.
  */
-import { addon, Failed, match, parse } from './sheem-addon.js';
+
+const PROTOCOL = 1;
+const HEADERS = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
+const reply = (body, status = 200, cache = 'no-store') => new Response(JSON.stringify(body), {
+	status,
+	headers: { ...HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': cache }
+});
+
+/** Throw this from a handler to answer with a status, e.g. new Failed(401, 'Wrong password'). */
+class Failed extends Error {
+	constructor(status, message) {
+		super(message);
+		this.status = status;
+	}
+}
+
+const number = (v) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
+
+/** Read the song Sheem is asking about. */
+function wanted(q) {
+	return {
+		id: q.get('id') || undefined,
+		isrc: q.get('isrc')?.toUpperCase() || undefined,
+		deezer: q.get('deezer') || undefined,
+		title: q.get('title') ?? '',
+		artists: q.getAll('artist').filter(Boolean),
+		album: q.get('album') || undefined,
+		duration: number(q.get('duration')),
+		track: number(q.get('track')),
+		disc: number(q.get('disc')),
+		year: number(q.get('year')),
+		explicit: q.has('explicit') ? q.get('explicit') === '1' : undefined
+	};
+}
+
+/** Turn handlers into a web server: addon({...}).fetch(request) returns a Response. */
+function addon({ manifest, stream, cache = {} }) {
+	const age = (k, or) => `private, max-age=${cache[k] ?? or}`;
+	const routes = {
+		manifest: async () => reply({ sheem: PROTOCOL, ...manifest }, 200, age('manifest', 300)),
+		stream: async (u) => reply({ streams: (await stream(wanted(u.searchParams))) ?? [] }, 200, age('stream', 0))
+	};
+	return {
+		/** @param {Request} request */
+		async fetch(request) {
+			if (request.method === 'OPTIONS') {
+				return new Response(null, {
+					status: 204,
+					headers: {
+						...HEADERS,
+						'access-control-allow-methods': 'GET',
+						'access-control-allow-headers': '*',
+						'access-control-allow-private-network': 'true',
+						'access-control-max-age': '86400'
+					}
+				});
+			}
+			if (request.method !== 'GET') return reply({ error: 'Only GET' }, 405);
+			const url = new URL(request.url);
+			try {
+				const last = url.pathname.split('/').filter(Boolean).at(-1) ?? '';
+				const route = last === 'manifest.json' ? routes.manifest : last === 'stream' ? routes.stream : null;
+				if (route) return await route(url);
+				return reply({ error: 'Not found' }, 404);
+			} catch (e) {
+				if (e instanceof Failed) return reply({ error: e.message }, e.status);
+				console.error(e);
+				return reply({ error: 'Something went wrong in this addon' }, 500);
+			}
+		}
+	};
+}
+
+/* ---- Matching, adapted from the Sheem addon kit (MIT, Copyright (c) 2026 The Sheem authors). ---- */
+
+/** Letters and digits only, no accents, lower case. Works for any script. */
+const plain = (s) => (s ?? '')
+	.normalize('NFKD')
+	.replace(/\p{M}/gu, '')
+	.toLowerCase()
+	.replace(/&/g, ' and ')
+	.replace(/['\p{Pf}`]/gu, '')
+	.replace(/[^\p{L}\p{N}]+/gu, ' ')
+	.trim();
+
+// Words that make it a different recording, so both sides must agree on them.
+const VERSIONS = {
+	live: /\blive\b/,
+	remix: /\b(re)?mix(ed)?\b/,
+	acoustic: /\bacoustic\b/,
+	instrumental: /\binstrumental\b/,
+	karaoke: /\bkaraoke\b/,
+	demo: /\bdemo\b/,
+	slowed: /\bslowed\b/,
+	sped: /\b(sped|speed) up\b/,
+	cover: /\bcover\b/,
+	acapella: /\ba ?cappella\b|\bacapella\b/,
+	orchestral: /\borchestral\b/
+};
+const NOISE = new RegExp(
+	'\\b(feat|ft|featuring|with|remaster(ed)?|deluxe|expanded|anniversary|explicit|clean|bonus' +
+	'|album version|single version|original mix|stereo|mono|from)\\b',
+	'i'
+);
+
+/** Split a title into its core and what kind of version it is. */
+function parse(title) {
+	const extra = [];
+	let core = (title ?? '').replace(/\s*[([]([^)\]]*)[)\]]/g, (all, inner) => {
+		const p = plain(inner);
+		if (NOISE.test(inner) || Object.values(VERSIONS).some((r) => r.test(p))) {
+			extra.push(inner);
+			return ' ';
+		}
+		return all;
+	});
+	core = core
+		.replace(/\s+-\s+([^-]+)$/, (all, tail) => {
+			const p = plain(tail);
+			if (NOISE.test(tail) || Object.values(VERSIONS).some((r) => r.test(p))) {
+				extra.push(tail);
+				return '';
+			}
+			return all;
+		})
+		.replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, '');
+	const tail = plain(extra.join(' ')).replace(/\boriginal mix\b/, '');
+	return {
+		core: plain(core) || plain(title),
+		versions: Object.keys(VERSIONS).filter((k) => VERSIONS[k].test(tail)).join()
+	};
+}
+
+const people = (list) => new Set((list ?? [])
+	.flatMap((a) => [a, ...a.split(/\s*(?:,|;|\/|&|\bfeat\.?|\bft\.?|\bx\b|\band\b)\s*/i)])
+	.map(plain)
+	.filter(Boolean));
+
+/**
+ * Pick the candidate that is the same recording, or null. An ISRC match wins outright;
+ * otherwise title, version, artist and length must all agree.
+ */
+function match(want, candidates) {
+	const code = (s) => String(s).replace(/[^a-z0-9]/gi, '').toUpperCase();
+	if (want.isrc) {
+		const hit = candidates.find((c) => [c.isrc].flat().some((x) => x && code(x) === code(want.isrc)));
+		if (hit) return hit;
+	}
+	const w = parse(want.title), who = people(want.artists), album = parse(want.album).core;
+	let best = null, top = 0;
+	for (const c of candidates) {
+		const p = parse(c.title);
+		if (!w.core || p.core !== w.core || p.versions !== w.versions) continue;
+		if (who.size && ![...people(c.artists)].some((a) => who.has(a))) continue;
+		const off = want.duration && c.duration ? Math.abs(want.duration - c.duration) : null;
+		if (off !== null && off > Math.max(4, want.duration * 0.025)) continue;
+		const score = 1
+			+ (album && parse(c.album).core === album ? 3 : 0)
+			+ (off === null ? 0 : 2 - off / 4)
+			+ (plain(c.title) === plain(want.title) ? 1 : 0);
+		if (score > top) {
+			top = score;
+			best = c;
+		}
+	}
+	return best;
+}
+
+/* ---- NetEase ---- */
 
 const NCM = 'https://ncm.squid.wtf/api';
 const DEEZER = 'https://api.deezer.com';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 // `br` is in bits per second, best first.
 const QUALITIES = [['lossless', 999000], ['320', 320000], ['192', 192000], ['128', 128000]];
-const PAGE = 120;
 
 async function getJson(url, ttl = 600) {
 	// `caches` only exists on Workers and other Cache API runtimes. Everywhere else the addon still works, it just does not cache.
@@ -89,7 +260,7 @@ async function streamLinks(id) {
 	for (const { quality, row } of rows) {
 		const url = row?.url;
 		if (!url || row.freeTrialInfo) continue; // no stream, or only a short trial
-		const https = url.replace(/^http:\/\//, 'https://');
+		const https = url.replace(/^http:\/\//, 'https:/' + '/');
 		if (seen.has(https)) continue;
 		seen.add(https);
 		out.push({
